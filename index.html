@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Top-Down Pro Studio</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #333; color: white; font-family: 'Segoe UI', sans-serif; }
+        #app { display: flex; width: 100vw; height: 100vh; }
+
+        /* GUI Layout */
+        #sidebar {
+            min-width: 350px;
+            background: #222;
+            padding: 20px;
+            box-sizing: border-box;
+            display: none;
+            border-right: 2px solid #444;
+            flex-direction: column;
+            overflow-y: auto;
+        }
+        #sidebar.active { display: flex; }
+
+        #properties-panel {
+            min-width: 300px;
+            background: #222;
+            padding: 20px;
+            box-sizing: border-box;
+            display: none;
+            border-left: 2px solid #444;
+            flex-direction: column;
+            overflow-y: auto;
+        }
+        #properties-panel.active { display: flex; }
+
+        canvas { flex-grow: 1; display: none; cursor: crosshair; }
+        canvas.active { display: block; }
+
+        .scene { display: none; width: 100%; height: 100%; justify-content: center; align-items: center; flex-direction: column; background: #2c3e50; }
+        .scene.active { display: flex; }
+
+        /* UPDATED: Typography and Inputs */
+        input, select {
+            padding: 12px;
+            margin: 8px 0 15px 0; /* More margin bottom */
+            border-radius: 6px;
+            border: 1px solid #555; /* Add border for visibility */
+            font-size: 16px;
+            width: 100%; /* Fill width */
+            box-sizing: border-box;
+            background: #444;
+            color: white;
+        }
+
+        label {
+            font-size: 14px;
+            color: #bdc3c7;
+            display: block;
+            margin-bottom: -5px;
+        }
+
+        h3 { font-size: 22px; margin-top: 0; }
+        h4 { font-size: 17px; margin-bottom: 10px; color: #ecf0f1; }
+
+        button {
+            padding: 12px;
+            margin: 6px 0;
+            border-radius: 6px;
+            border: none;
+            font-size: 16px;
+            width: 100%;
+            background: #3498db;
+            color: white;
+            cursor: pointer;
+            transition: background 0.2s;
+            font-weight: bold;
+        }
+        button:hover { background: #2980b9; }
+
+        .tool-group { background: #34495e; padding: 15px; margin-top: 15px; border-radius: 8px; }
+        .friend-item { background: #455a64; padding: 10px; margin: 5px 0; display: flex; justify-content: space-between; align-items: center; border-radius: 4px; font-size: 14px; }
+        .delete-btn { background: #e74c3c; width: auto; padding: 6px 12px; font-size: 13px; }
+
+        #menu h2 { font-size: 48px; }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <div id="auth" class="scene active">
+        <h2>🛠️ Pro Studio 🛠️</h2>
+        <input type="text" id="authUsername" placeholder="Username">
+        <button onclick="authManager.login()">Login</button>
+        <button onclick="authManager.register()">Register</button>
+    </div>
+
+    <div id="menu" class="scene">
+        <h2>🎮 Main Menu 🎮</h2>
+        <p>Welcome, <span id="displayName" style="color: #3498db; font-weight: bold;"></span></p>
+        <button onclick="setScene('studio')">🚀 Start Studio</button>
+        <button onclick="setScene('customize')">🎨 Customize Player</button>
+        <button onclick="authManager.logout()" style="background: #e74c3c;">🚪 Logout</button>
+    </div>
+
+    <div id="customize" class="scene">
+        <h2>🎨 Customize Player 🎨</h2>
+        <input type="color" id="playerColor" value="#2c3e50">
+        <button onclick="playerCustomizer.save()">Save & Back</button>
+    </div>
+
+    <div id="studio" class="scene">
+        </div>
+
+    <div id="sidebar">
+        <h3>Toolbox</h3>
+        <div class="tool-group">
+            <h4>Objects</h4>
+            <select id="objType">
+                <option value="block">Block</option>
+            </select>
+            <label>Color</label>
+            <input type="color" id="objColor" value="#555555">
+            <button onclick="editor.addObject()">➕ Add Wall</button>
+            <button onclick="editor.deleteSelected()" style="background: #e74c3c;">🗑️ Delete</button>
+        </div>
+
+        <div class="tool-group">
+            <h4>World</h4>
+            <select id="biomeSelect" onchange="worldManager.setBiome()">
+                <option value="grass">Grasslands</option>
+                <option value="desert">Desert</option>
+            </select>
+            <button onclick="levelManager.save()">💾 Save</button>
+        </div>
+
+        <div class="tool-group">
+            <h4>Friends</h4>
+            <input type="text" id="friendName" placeholder="Name">
+            <button onclick="friendSystem.add()">Add</button>
+            <div id="friendList"></div>
+        </div>
+
+        <button onclick="setScene('menu')" style="background: #95a5a6; margin-top:20px;">Menu</button>
+    </div>
+
+    <div id="properties-panel">
+        <h3>Properties</h3>
+        <label>Name</label><input type="text" id="propName">
+        <label>Width</label><input type="number" id="propW">
+        <label>Height</label><input type="number" id="propH">
+        <label>Color</label><input type="color" id="propColor">
+        <button onclick="editor.updateProperties()">Apply</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+    // Configuration
+    const CONFIG = {
+        FRICTION: 0.85,
+        PLAYER_ACCEL: 2,
+        MAX_SPEED: 7,
+        HANDLE_SIZE: 14,
+        CAMERA_LERP: 0.1
+    };
+
+    const GameState = {
+        currentUser: null,
+        registeredUsers: JSON.parse(localStorage.getItem("registered_users") || "[]"),
+        gameObjects: [],
+        player: {
+            x: 200, y: 200, w: 40, h: 40,
+            vx: 0, vy: 0,
+            color: '#2c3e50'
+        },
+        camera: { x: 0, y: 0, targetX: 0, targetY: 0 },
+        selectedObject: null,
+        mouseAction: null,
+        keys: {},
+        canvas: null, ctx: null, isRunning: false,
+        currentBiome: 'grass'
+    };
+
+    const worldManager = {
+        biomes: {
+            grass: { bg: '#a8e6cf' },
+            desert: { bg: '#f3d19d' }
+        },
+        setBiome: function() {
+            GameState.currentBiome = document.getElementById('biomeSelect').value;
+        }
+    };
+
+    // Physics Engine (Top-Down)
+    const PhysicsEngine = {
+        update: function() {
+            GameState.player.x += GameState.player.vx;
+            GameState.player.y += GameState.player.vy;
+            GameState.player.vx *= CONFIG.FRICTION;
+            GameState.player.vy *= CONFIG.FRICTION;
+
+            for (let obj of GameState.gameObjects) {
+                if (this.checkCollision(GameState.player, obj)) {
+                    this.resolveCollision(GameState.player, obj);
+                }
+            }
+        },
+        checkCollision: function(r1, r2) {
+            return r1.x < r2.x + r2.w && r1.x + r1.w > r2.x && r1.y < r2.y + r2.h && r1.y + r1.h > r2.y;
+        },
+        resolveCollision: function(p, o) {
+            let pMidX = p.x + p.w / 2; let pMidY = p.y + p.h / 2;
+            let oMidX = o.x + o.w / 2; let oMidY = o.y + o.h / 2;
+            let dx = (pMidX - oMidX) / (o.w / 2); let dy = (pMidY - oMidY) / (o.h / 2);
+            let absDx = Math.abs(dx); let absDy = Math.abs(dy);
+
+            if (absDx > absDy) {
+                if (dx < 0) p.x = o.x - p.w; else p.x = o.x + o.w;
+                p.vx = 0;
+            } else {
+                if (dy < 0) p.y = o.y - p.h; else p.y = o.y + o.h;
+                p.vy = 0;
+            }
+        }
+    };
+
+    // Editor Logic
+    const editor = {
+        addObject: function() {
+            GameState.gameObjects.push({
+                x: GameState.camera.x + 100, y: GameState.camera.y + 100,
+                w: 100, h: 100,
+                color: document.getElementById('objColor').value,
+                name: "Wall " + (GameState.gameObjects.length + 1)
+            });
+        },
+        deleteSelected: function() {
+            if(GameState.selectedObject) {
+                GameState.gameObjects = GameState.gameObjects.filter(obj => obj !== GameState.selectedObject);
+                GameState.selectedObject = null;
+                this.hideProperties();
+            }
+        },
+        showProperties: function(obj) {
+            document.getElementById('properties-panel').classList.add('active');
+            document.getElementById('propName').value = obj.name;
+            document.getElementById('propW').value = obj.w;
+            document.getElementById('propH').value = obj.h;
+            document.getElementById('propColor').value = obj.color;
+        },
+        hideProperties: function() {
+            document.getElementById('properties-panel').classList.remove('active');
+        },
+        updateProperties: function() {
+            if(!GameState.selectedObject) return;
+            let obj = GameState.selectedObject;
+            obj.name = document.getElementById('propName').value;
+            obj.w = parseInt(document.getElementById('propW').value);
+            obj.h = parseInt(document.getElementById('propH').value);
+            obj.color = document.getElementById('propColor').value;
+        },
+        getHandleAt: function(mx, my) {
+            if(!GameState.selectedObject) return null;
+            let o = GameState.selectedObject;
+            if (mx > o.x + o.w - CONFIG.HANDLE_SIZE && mx < o.x + o.w + CONFIG.HANDLE_SIZE &&
+                my > o.y + o.h - CONFIG.HANDLE_SIZE && my < o.y + o.h + CONFIG.HANDLE_SIZE) {
+                return 'br';
+            }
+            return null;
+        }
+    };
+
+    // System Logic
+    const friendSystem = {
+        add: function() {
+            let name = document.getElementById('friendName').value;
+            if(!name || name === GameState.currentUser) return;
+            let friends = JSON.parse(localStorage.getItem(GameState.currentUser + "_friends") || "[]");
+            if(!friends.includes(name)) {
+                friends.push(name);
+                localStorage.setItem(GameState.currentUser + "_friends", JSON.stringify(friends));
+                this.render();
+            }
+        },
+        remove: function(name) {
+            let friends = JSON.parse(localStorage.getItem(GameState.currentUser + "_friends") || "[]");
+            friends = friends.filter(f => f !== name);
+            localStorage.setItem(GameState.currentUser + "_friends", JSON.stringify(friends));
+            this.render();
+        },
+        render: function() {
+            let list = document.getElementById('friendList');
+            if(!list) return;
+            list.innerHTML = "";
+            let friends = JSON.parse(localStorage.getItem(GameState.currentUser + "_friends") || "[]");
+            friends.forEach(f => {
+                list.innerHTML += `<div class="friend-item"><span>${f}</span><button class="delete-btn" onclick="friendSystem.remove('${f}')">x</button></div>`;
+            });
+        }
+    };
+
+    const playerCustomizer = {
+        save: function() {
+            GameState.player.color = document.getElementById('playerColor').value;
+            setScene('menu');
+        }
+    };
+
+    const levelManager = {
+        save: function() {
+            let data = { objects: GameState.gameObjects, biome: GameState.currentBiome };
+            localStorage.setItem("level_data", JSON.stringify(data));
+            alert("Level Saved!");
+        },
+        load: function() {
+            let data = JSON.parse(localStorage.getItem("level_data") || "{}");
+            if(data.objects) GameState.gameObjects = data.objects;
+            if(data.biome) {
+                GameState.currentBiome = data.biome;
+                document.getElementById('biomeSelect').value = data.biome;
+            }
+        }
+    };
+
+    const authManager = {
+        register: function() {
+            let user = document.getElementById('authUsername').value;
+            if(!user || GameState.registeredUsers.includes(user)) return alert("Invalid or taken");
+            GameState.registeredUsers.push(user);
+            localStorage.setItem("registered_users", JSON.stringify(GameState.registeredUsers));
+            alert("Registered! Now click Login.");
+        },
+        login: function() {
+            let user = document.getElementById('authUsername').value;
+            if(!user || !GameState.registeredUsers.includes(user)) {
+                alert("Username not found! Register first.");
+                return;
+            }
+            GameState.currentUser = user;
+            document.getElementById('displayName').innerText = user;
+            setScene('menu');
+            friendSystem.render();
+        },
+        logout: function() { setScene('auth'); }
+    };
+
+    // Scene Management
+    function setScene(sceneId) {
+        document.querySelectorAll('.scene, #sidebar, canvas, #properties-panel').forEach(el => el.classList.remove('active'));
+        const sceneEl = document.getElementById(sceneId);
+        if(sceneEl) sceneEl.classList.add('active');
+        if(sceneId === 'studio') {
+            document.getElementById('sidebar').classList.add('active');
+            document.getElementById('gameCanvas').classList.add('active');
+            initStudio();
+        }
+    }
+
+    function initStudio() {
+        GameState.canvas = document.getElementById('gameCanvas');
+        GameState.ctx = GameState.canvas.getContext('2d');
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        if(GameState.gameObjects.length === 0) {
+            GameState.gameObjects.push({x: 300, y: 300, w: 200, h: 50, color: '#555555', name: 'Wall 1'});
+            GameState.gameObjects.push({x: 600, y: 100, w: 50, h: 300, color: '#555555', name: 'Wall 2'});
+        }
+
+        if(!GameState.isRunning) { GameState.isRunning = true; gameLoop(); }
+    }
+
+    function resizeCanvas() {
+        GameState.canvas.width = window.innerWidth - 350 - 300 - 4;
+        GameState.canvas.height = window.innerHeight;
+    }
+
+    function gameLoop() {
+        update();
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    // --- GAME LOOP: INPUT & PHYSICS ---
+    function update() {
+        if(document.getElementById('studio').classList.contains('active')) {
+            if (GameState.keys['arrowleft'] || GameState.keys['a']) GameState.player.vx -= CONFIG.PLAYER_ACCEL;
+            if (GameState.keys['arrowright'] || GameState.keys['d']) GameState.player.vx += CONFIG.PLAYER_ACCEL;
+            if (GameState.keys['arrowup'] || GameState.keys['w']) GameState.player.vy -= CONFIG.PLAYER_ACCEL;
+            if (GameState.keys['arrowdown'] || GameState.keys['s']) GameState.player.vy += CONFIG.PLAYER_ACCEL;
+
+            if (GameState.player.vx > CONFIG.MAX_SPEED) GameState.player.vx = CONFIG.MAX_SPEED;
+            if (GameState.player.vx < -CONFIG.MAX_SPEED) GameState.player.vx = -CONFIG.MAX_SPEED;
+            if (GameState.player.vy > CONFIG.MAX_SPEED) GameState.player.vy = CONFIG.MAX_SPEED;
+            if (GameState.player.vy < -CONFIG.MAX_SPEED) GameState.player.vy = -CONFIG.MAX_SPEED;
+
+            PhysicsEngine.update();
+
+            GameState.camera.targetX = GameState.player.x - GameState.canvas.width / 2;
+            GameState.camera.targetY = GameState.player.y - GameState.canvas.height / 2;
+            GameState.camera.x += (GameState.camera.targetX - GameState.camera.x) * CONFIG.CAMERA_LERP;
+            GameState.camera.y += (GameState.camera.targetY - GameState.camera.y) * CONFIG.CAMERA_LERP;
+        }
+    }
+
+    function draw() {
+        const ctx = GameState.ctx;
+        if(!ctx) return;
+
+        ctx.fillStyle = worldManager.biomes[GameState.currentBiome].bg;
+        ctx.fillRect(0, 0, GameState.canvas.width, GameState.canvas.height);
+
+        ctx.save();
+        ctx.translate(-GameState.camera.x, -GameState.camera.y);
+
+        GameState.gameObjects.forEach(obj => {
+            ctx.fillStyle = obj.color;
+            ctx.fillRect(obj.x, obj.y, obj.w, obj.h);
+            if(obj === GameState.selectedObject) {
+                ctx.strokeStyle = "#e74c3c"; ctx.lineWidth = 3;
+                ctx.strokeRect(obj.x, obj.y, obj.w, obj.h);
+                ctx.fillStyle = "white";
+                ctx.fillRect(obj.x + obj.w - CONFIG.HANDLE_SIZE/2, obj.y + obj.h - CONFIG.HANDLE_SIZE/2, CONFIG.HANDLE_SIZE, CONFIG.HANDLE_SIZE);
+            }
+        });
+
+        ctx.fillStyle = GameState.player.color;
+        ctx.fillRect(GameState.player.x, GameState.player.y, GameState.player.w, GameState.player.h);
+
+        ctx.restore();
+    }
+
+    // --- INPUT HANDLERS ---
+    window.addEventListener('keydown', e => {
+        GameState.keys[e.key.toLowerCase()] = true;
+        if([" ","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].indexOf(e.key) > -1) {
+            e.preventDefault();
+        }
+    });
+    window.addEventListener('keyup', e => GameState.keys[e.key.toLowerCase()] = false);
+
+    // Mouse
+    const canvas = document.getElementById('gameCanvas');
+    canvas.addEventListener('mousedown', e => {
+        let rect = canvas.getBoundingClientRect();
+        let mx = e.clientX - rect.left + GameState.camera.x;
+        let my = e.clientY - rect.top + GameState.camera.y;
+
+        let handle = editor.getHandleAt(mx, my);
+        if(handle) { GameState.mouseAction = 'resize'; return; }
+
+        GameState.selectedObject = null;
+        for(let obj of GameState.gameObjects) {
+            if(mx > obj.x && mx < obj.x + obj.w && my > obj.y && my < obj.y + obj.h) {
+                GameState.selectedObject = obj;
+                GameState.mouseAction = 'drag';
+                editor.showProperties(obj);
+                break;
+            }
+        }
+        if(!GameState.selectedObject) editor.hideProperties();
+    });
+    canvas.addEventListener('mousemove', e => {
+        if(!GameState.selectedObject || !GameState.mouseAction) return;
+        let rect = canvas.getBoundingClientRect();
+        let mx = e.clientX - rect.left + GameState.camera.x;
+        let my = e.clientY - rect.top + GameState.camera.y;
+
+        if(GameState.mouseAction === 'resize') {
+            GameState.selectedObject.w = Math.max(20, mx - GameState.selectedObject.x);
+            GameState.selectedObject.h = Math.max(20, my - GameState.selectedObject.y);
+            document.getElementById('propW').value = Math.floor(GameState.selectedObject.w);
+            document.getElementById('propH').value = Math.floor(GameState.selectedObject.h);
+        } else if(GameState.mouseAction === 'drag') {
+            GameState.selectedObject.x = mx - GameState.selectedObject.w/2;
+            GameState.selectedObject.y = my - GameState.selectedObject.h/2;
+        }
+    });
+    canvas.addEventListener('mouseup', () => { GameState.mouseAction = null; });
+
+</script>
+</body>
+</html>
